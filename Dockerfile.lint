@@ -13,10 +13,15 @@ LABEL org.opencontainers.image.base.name="ghcr.io/its-me/ansible:latest"
 # is current even when the base was published a while ago.
 RUN apk upgrade --no-cache
 
-# The installed ansible-core version is pinned again so the resolver keeps
-# it instead of upgrading or downgrading it.
-RUN pip install --no-cache-dir "ansible-lint==${VERSION}" \
-    "ansible-core==$(pip show ansible-core | sed -n 's/^Version: //p')"
+# Upgrades every Python package inherited from ansible:latest, ansible-core
+# included, so the image is current even when the base image is not.
+RUN set -eu; \
+    outdated=$(pip list --outdated --format=json | python3 -c 'import json, sys; print(" ".join(p["name"] for p in json.load(sys.stdin)))'); \
+    if [ -n "$outdated" ]; then \
+        pip install --no-cache-dir --upgrade $outdated; \
+    fi
+
+RUN pip install --no-cache-dir "ansible-lint==${VERSION}"
 
 RUN ansible-lint --version
 

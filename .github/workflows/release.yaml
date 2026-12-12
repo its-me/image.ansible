@@ -19,27 +19,6 @@ on:
       tag:
         description: 'Release of the image''s tool to build (e.g. 1.2.3)'
         required: true
-  # Called by check-release.yaml, which runs the ansible releases before the
-  # lint and molecule ones so they build on the freshly published base.
-  workflow_call:
-    inputs:
-      image:
-        description: 'Image to build (ansible, lint or molecule)'
-        type: string
-        required: true
-      tag:
-        description: 'Release of the image''s tool to build (e.g. 1.2.3)'
-        type: string
-        required: true
-    secrets:
-      HUB_USERNAME:
-        required: true
-      HUB_TOKEN:
-        required: true
-      QUAY_USERNAME:
-        required: true
-      QUAY_TOKEN:
-        required: true
 
 concurrency:
   group: release-${{ inputs.tag && format('{0}-{1}', inputs.image, inputs.tag) || github.ref_name }}
@@ -133,8 +112,8 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "Building $image $version from $file as: $tags"
 
-  # lint and molecule build FROM ghcr.io/its-me/ansible:latest, so they get the
-  # newest Ansible release published at build time.
+  # lint and molecule build FROM ghcr.io/its-me/ansible:latest and upgrade its
+  # Python packages, ansible-core included, so they are current either way.
   build:
     name: Build ${{ needs.resolve-version.outputs.image }} (${{ matrix.platform }})
     needs: resolve-version
@@ -183,12 +162,10 @@ jobs:
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
 
-      # Named per image and version: several releases share one run when
-      # called from check-release.yaml. "_" never occurs in a version.
       - name: Upload digest
         uses: actions/upload-artifact@v7
         with:
-          name: digest-${{ needs.resolve-version.outputs.image }}-${{ needs.resolve-version.outputs.version }}_${{ env.PLATFORM_PAIR }}
+          name: digest-${{ env.PLATFORM_PAIR }}
           path: /tmp/digests/*
           if-no-files-found: error
           retention-days: 1
@@ -205,7 +182,7 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           path: /tmp/digests
-          pattern: digest-${{ needs.resolve-version.outputs.image }}-${{ needs.resolve-version.outputs.version }}_*
+          pattern: digest-*
           merge-multiple: true
 
       - name: Log in to GHCR

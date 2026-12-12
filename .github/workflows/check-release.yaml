@@ -5,31 +5,25 @@ on:
     - cron: '0 0 * * *'
   workflow_dispatch:
 
-concurrency:
-  group: check-release
-  cancel-in-progress: false
-
 jobs:
-  resolve:
-    name: Find missed releases
+  check:
+    name: Check for missed releases
     runs-on: ubuntu-slim
     permissions:
       contents: read
-    outputs:
-      ansible: ${{ steps.missed.outputs.ansible }}
-      successors: ${{ steps.missed.outputs.successors }}
+      actions: write
     steps:
-      # Lists, per image, every upstream release (stable or pre-release) that
-      # has no tag in this repository yet. ansible follows the ansible-core
-      # releases of ansible/ansible; lint and molecule follow the releases of
-      # ansible/ansible-lint and ansible/molecule. Repository tags are "X.Y.Z"
-      # for ansible and "<image>-X.Y.Z" for the others. Only versions at or
-      # above the image's oldest existing tag are considered, so ancient
-      # upstream history (and older maintenance branches) is not built. Each
-      # release succeeding creates its repository tag, so a failed release is
-      # retried on the next run.
-      - name: Find missed releases
-        id: missed
+      # Dispatches the Release workflow for every upstream release (stable or
+      # pre-release) of each image's tool that has no tag in this repository
+      # yet. ansible follows the ansible-core releases of ansible/ansible; lint
+      # and molecule follow the releases of ansible/ansible-lint and
+      # ansible/molecule. Repository tags are "X.Y.Z" for ansible and
+      # "<image>-X.Y.Z" for the others. Only versions at or above the image's
+      # oldest existing tag are considered, so ancient upstream history (and
+      # older maintenance branches) is not built. The Release workflow creates
+      # the repository tag once it succeeds, so a failed release is retried on
+      # the next run.
+      - name: Dispatch missed releases
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
@@ -68,60 +62,14 @@ jobs:
             done
           }
 
-          # ansible: a list of versions; successors: lint and molecule releases
-          # as {image, tag} pairs, built after every ansible release.
-          ansible=$(missed '' ansible/ansible | jq -Rnc '[inputs | select(length > 0)]')
-          successors=$( { missed 'lint-' ansible/ansible-lint | sed 's/^/lint /'
-                          missed 'molecule-' ansible/molecule | sed 's/^/molecule /'; } \
-            | jq -Rnc '[inputs | select(length > 0) | split(" ") | {image: .[0], tag: .[1]}]')
-          echo "ansible: $ansible"
-          echo "successors: $successors"
-          {
-            echo "ansible=$ansible"
-            echo "successors=$successors"
-          } >> "$GITHUB_OUTPUT"
-
-  ansible:
-    name: ansible ${{ matrix.tag }}
-    needs: resolve
-    if: needs.resolve.outputs.ansible != '[]'
-    permissions:
-      contents: write
-      packages: write
-    strategy:
-      fail-fast: false
-      matrix:
-        tag: ${{ fromJSON(needs.resolve.outputs.ansible) }}
-    uses: ./.github/workflows/release.yaml
-    with:
-      image: ansible
-      tag: ${{ matrix.tag }}
-    secrets:
-      HUB_USERNAME: ${{ secrets.HUB_USERNAME }}
-      HUB_TOKEN: ${{ secrets.HUB_TOKEN }}
-      QUAY_USERNAME: ${{ secrets.QUAY_USERNAME }}
-      QUAY_TOKEN: ${{ secrets.QUAY_TOKEN }}
-
-  # lint and molecule build FROM ansible:latest, so they wait for every ansible
-  # release found in the same check. They run when those succeeded or there
-  # was nothing to build, and are skipped (and retried next time) if one failed.
-  successors:
-    name: ${{ matrix.image }} ${{ matrix.tag }}
-    needs: [resolve, ansible]
-    if: ${{ !cancelled() && needs.resolve.result == 'success' && needs.ansible.result != 'failure' && needs.resolve.outputs.successors != '[]' }}
-    permissions:
-      contents: write
-      packages: write
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJSON(needs.resolve.outputs.successors) }}
-    uses: ./.github/workflows/release.yaml
-    with:
-      image: ${{ matrix.image }}
-      tag: ${{ matrix.tag }}
-    secrets:
-      HUB_USERNAME: ${{ secrets.HUB_USERNAME }}
-      HUB_TOKEN: ${{ secrets.HUB_TOKEN }}
-      QUAY_USERNAME: ${{ secrets.QUAY_USERNAME }}
-      QUAY_TOKEN: ${{ secrets.QUAY_TOKEN }}
+          for image in ansible lint molecule; do
+            case "$image" in
+              ansible)  list=$(missed ''          ansible/ansible) ;;
+              lint)     list=$(missed 'lint-'     ansible/ansible-lint) ;;
+              molecule) list=$(missed 'molecule-' ansible/molecule) ;;
+            esac
+            for tag in $list; do
+              echo "Dispatching $image $tag"
+              gh workflow run release.yaml -f image="$image" -f tag="$tag"
+            done
+          done

@@ -65,9 +65,8 @@ Each image carries its own tool's version: the ansible-core version for the base
 ## How it's built
 
 - A daily check (00:00 UTC) finds every upstream release, stable or pre-release, that has no tag in this repository yet: [ansible-core](https://github.com/ansible/ansible/releases) (tags `X.Y.Z`), [ansible-lint](https://github.com/ansible/ansible-lint/releases) (tags `lint-X.Y.Z`) and [Molecule](https://github.com/ansible/molecule/releases) (tags `molecule-X.Y.Z`)
-- It runs the ansible releases first and the lint and molecule releases only after them, so those build on the freshly published `ansible:latest`; if an ansible-core release fails, they wait for the next check
-- Every release goes through the same `release.yaml` workflow, which picks the Dockerfile and tags for the image, builds every platform, pushes it by digest to GHCR, assembles a multi-arch manifest, then copies it to Docker Hub and Quay.io; it also runs on its own for a pushed tag (the prefix selects the image) or a manual dispatch
-- `lint` and `molecule` build on `ansible:latest` and upgrade its Alpine packages, so they pick up whichever ansible-core release is newest when their own release is built; a new ansible-core release alone does not rebuild them
+- It dispatches the `release.yaml` workflow for each of them; the same workflow also runs for a pushed tag (the prefix selects the image) or a manual dispatch. It picks the Dockerfile and tags for the image, builds every platform, pushes it by digest to GHCR, assembles a multi-arch manifest, then copies it to Docker Hub and Quay.io
+- `lint` and `molecule` build on `ansible:latest` and upgrade its Alpine and Python packages, ansible-core included, so they are current when their own release is built even if the base image is not; a new ansible-core release alone does not rebuild them
 - The repository tag is created once the release is published everywhere, so a failed release is retried by the next check
 - `latest`, `lint` and `molecule` only move when the built version is the newest stable upstream release of that image's tool; pre-releases never move them
 
