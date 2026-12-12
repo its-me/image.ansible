@@ -1,0 +1,24 @@
+FROM ghcr.io/its-me/ansible:latest
+
+ARG VERSION
+LABEL org.opencontainers.image.version=$VERSION
+LABEL org.opencontainers.image.source=https://github.com/its-me/image.ansible
+LABEL org.opencontainers.image.title="ansible-molecule"
+LABEL org.opencontainers.image.description="Molecule, the testing framework for Ansible roles, playbooks and collections, on the latest ansible-core"
+LABEL org.opencontainers.image.licenses="MIT"
+LABEL org.opencontainers.image.authors="Sergey Kanafyev <sergeykanafyev@gmail.com>"
+LABEL org.opencontainers.image.base.name="ghcr.io/its-me/ansible:latest"
+
+# Upgrades the Alpine packages inherited from ansible:latest, so the image
+# is current even when the base was published a while ago.
+RUN apk upgrade --no-cache \
+ && apk add --no-cache docker-cli
+
+# The installed ansible-core version is pinned again so the resolver keeps
+# it instead of upgrading or downgrading it.
+RUN pip install --no-cache-dir "molecule==${VERSION}" "molecule-plugins[docker]" \
+    "ansible-core==$(pip show ansible-core | sed -n 's/^Version: //p')"
+
+RUN molecule --version
+
+ENTRYPOINT ["molecule"]

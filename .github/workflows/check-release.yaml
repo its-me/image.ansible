@@ -1,0 +1,127 @@
+name: Check for new release
+
+on:
+  schedule:
+    - cron: '0 0 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: check-release
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    name: Find missed releases
+    runs-on: ubuntu-slim
+    permissions:
+      contents: read
+    outputs:
+      ansible: ${{ steps.missed.outputs.ansible }}
+      successors: ${{ steps.missed.outputs.successors }}
+    steps:
+      # Lists, per image, every upstream release (stable or pre-release) that
+      # has no tag in this repository yet. ansible follows the ansible-core
+      # releases of ansible/ansible; lint and molecule follow the releases of
+      # ansible/ansible-lint and ansible/molecule. Repository tags are "X.Y.Z"
+      # for ansible and "<image>-X.Y.Z" for the others. Only versions at or
+      # above the image's oldest existing tag are considered, so ancient
+      # upstream history (and older maintenance branches) is not built. Each
+      # release succeeding creates its repository tag, so a failed release is
+      # retried on the next run.
+      - name: Find missed releases
+        id: missed
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tags=$(gh api "repos/$GH_REPO/tags" --paginate --jq '.[].name')
+
+          missed() {
+            local prefix=$1 source=$2 existing upstream stable floor tag final
+            existing=$(sed -nE "s/^${prefix}([0-9][0-9.]*([.-]?(a|b|rc)[0-9]*)?)$/\1/p" <<<"$tags")
+            upstream=$(gh api "repos/$source/releases" --paginate \
+              --jq '.[] | select(.draft | not) | .tag_name | ltrimstr("v")')
+            # Stable releases and pre-releases (a/b/rc); the floor and the very
+            # first build only ever consider stable versions.
+            upstream=$(grep -E '^[0-9]+(\.[0-9]+)*([.-]?(a|b|rc)[0-9]*)?$' <<<"$upstream" | sort -V || true)
+            stable=$(grep -E '^[0-9]+(\.[0-9]+)*$' <<<"$upstream" || true)
+            floor=$(grep -E '^[0-9]+(\.[0-9]+)*$' <<<"$existing" | sort -V | head -1 || true)
+
+            if [ -z "$floor" ]; then
+              upstream=$(tail -1 <<<"$stable")
+            fi
+
+            for tag in $upstream; do
+              if [ -n "$floor" ] && [ "$(printf '%s\n%s\n' "$floor" "$tag" | sort -V | head -1)" != "$floor" ]; then
+                continue
+              fi
+              if grep -qxF "$tag" <<<"$existing"; then
+                continue
+              fi
+              # A pre-release is pointless once its final version is out.
+              final=$(sed -E 's/[.-]?(a|b|rc)[0-9]*$//' <<<"$tag")
+              if [ "$final" != "$tag" ] && grep -qxF "$final" <<<"$stable"; then
+                continue
+              fi
+              echo "$tag"
+            done
+          }
+
+          # ansible: a list of versions; successors: lint and molecule releases
+          # as {image, tag} pairs, built after every ansible release.
+          ansible=$(missed '' ansible/ansible | jq -Rnc '[inputs | select(length > 0)]')
+          successors=$( { missed 'lint-' ansible/ansible-lint | sed 's/^/lint /'
+                          missed 'molecule-' ansible/molecule | sed 's/^/molecule /'; } \
+            | jq -Rnc '[inputs | select(length > 0) | split(" ") | {image: .[0], tag: .[1]}]')
+          echo "ansible: $ansible"
+          echo "successors: $successors"
+          {
+            echo "ansible=$ansible"
+            echo "successors=$successors"
+          } >> "$GITHUB_OUTPUT"
+
+  ansible:
+    name: ansible ${{ matrix.tag }}
+    needs: resolve
+    if: needs.resolve.outputs.ansible != '[]'
+    permissions:
+      contents: write
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        tag: ${{ fromJSON(needs.resolve.outputs.ansible) }}
+    uses: ./.github/workflows/release.yaml
+    with:
+      image: ansible
+      tag: ${{ matrix.tag }}
+    secrets:
+      HUB_USERNAME: ${{ secrets.HUB_USERNAME }}
+      HUB_TOKEN: ${{ secrets.HUB_TOKEN }}
+      QUAY_USERNAME: ${{ secrets.QUAY_USERNAME }}
+      QUAY_TOKEN: ${{ secrets.QUAY_TOKEN }}
+
+  # lint and molecule build FROM ansible:latest, so they wait for every ansible
+  # release found in the same check. They run when those succeeded or there
+  # was nothing to build, and are skipped (and retried next time) if one failed.
+  successors:
+    name: ${{ matrix.image }} ${{ matrix.tag }}
+    needs: [resolve, ansible]
+    if: ${{ !cancelled() && needs.resolve.result == 'success' && needs.ansible.result != 'failure' && needs.resolve.outputs.successors != '[]' }}
+    permissions:
+      contents: write
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.resolve.outputs.successors) }}
+    uses: ./.github/workflows/release.yaml
+    with:
+      image: ${{ matrix.image }}
+      tag: ${{ matrix.tag }}
+    secrets:
+      HUB_USERNAME: ${{ secrets.HUB_USERNAME }}
+      HUB_TOKEN: ${{ secrets.HUB_TOKEN }}
+      QUAY_USERNAME: ${{ secrets.QUAY_USERNAME }}
+      QUAY_TOKEN: ${{ secrets.QUAY_TOKEN }}

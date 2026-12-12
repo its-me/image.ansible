@@ -1,0 +1,295 @@
+name: Release
+run-name: Release ${{ inputs.tag && format('{0} {1}', inputs.image, inputs.tag) || github.ref_name }}
+
+# One workflow for all three images. Repository tags select the image by
+# prefix: "X.Y.Z" builds ansible, "lint-X.Y.Z" lint, "molecule-X.Y.Z" molecule.
+on:
+  push:
+    tags:
+      - '[0-9]*'
+      - 'lint-[0-9]*'
+      - 'molecule-[0-9]*'
+  workflow_dispatch:
+    inputs:
+      image:
+        description: 'Image to build'
+        type: choice
+        options: [ansible, lint, molecule]
+        required: true
+      tag:
+        description: 'Release of the image''s tool to build (e.g. 1.2.3)'
+        required: true
+  # Called by check-release.yaml, which runs the ansible releases before the
+  # lint and molecule ones so they build on the freshly published base.
+  workflow_call:
+    inputs:
+      image:
+        description: 'Image to build (ansible, lint or molecule)'
+        type: string
+        required: true
+      tag:
+        description: 'Release of the image''s tool to build (e.g. 1.2.3)'
+        type: string
+        required: true
+    secrets:
+      HUB_USERNAME:
+        required: true
+      HUB_TOKEN:
+        required: true
+      QUAY_USERNAME:
+        required: true
+      QUAY_TOKEN:
+        required: true
+
+concurrency:
+  group: release-${{ inputs.tag && format('{0}-{1}', inputs.image, inputs.tag) || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  REPOSITORY: ansible
+
+jobs:
+  resolve-version:
+    name: Resolve version
+    runs-on: ubuntu-slim
+    permissions:
+      contents: read
+    outputs:
+      image: ${{ steps.version.outputs.image }}
+      version: ${{ steps.version.outputs.version }}
+      file: ${{ steps.version.outputs.file }}
+      tags: ${{ steps.version.outputs.tags }}
+      repo_tag: ${{ steps.version.outputs.repo_tag }}
+    steps:
+      - name: Resolve version
+        id: version
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_IMAGE: ${{ inputs.image }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            case "$GITHUB_REF_NAME" in
+              lint-*)     image=lint ;;
+              molecule-*) image=molecule ;;
+              *)          image=ansible ;;
+            esac
+          else
+            image="$INPUT_IMAGE"
+          fi
+
+          # Per image: repository/image tag prefix, main tag, Dockerfile and the
+          # GitHub repository whose releases it follows (ansible-core for ansible).
+          case "$image" in
+            ansible)  prefix='';          main=latest;   file=Dockerfile;          source=ansible/ansible ;;
+            lint)     prefix='lint-';     main=lint;     file=Dockerfile.lint;     source=ansible/ansible-lint ;;
+            molecule) prefix='molecule-'; main=molecule; file=Dockerfile.molecule; source=ansible/molecule ;;
+            *) echo "::error::Unknown image: $image"; exit 1 ;;
+          esac
+
+          # The dispatch input may be the plain version, the upstream tag
+          # ("vX.Y.Z") or the repository tag ("lint-X.Y.Z").
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            version="${GITHUB_REF_NAME#"$prefix"}"
+          else
+            version="${INPUT_TAG#"$prefix"}"
+            version="${version#v}"
+          fi
+          # Stable releases (X.Y.Z) and pre-releases (X.Y.Za1, X.Y.Zb1, X.Y.Zrc1,
+          # X.Y.Z.rc1, X.Y.Z-rc) are accepted.
+          if ! [[ "$version" =~ ^[0-9]+(\.[0-9]+)*([.-]?(a|b|rc)[0-9]*)?$ ]]; then
+            echo "::error::Invalid version: $version"
+            exit 1
+          fi
+
+          # The main tag only moves for the newest stable upstream release,
+          # never for a pre-release. Upstream is the reference rather than this
+          # repo's tags: several releases can run concurrently and tags are only
+          # created once a release succeeds.
+          if ! [[ "$version" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
+            is_latest=false
+          else
+            highest=$(gh api "repos/$source/releases" --paginate \
+              --jq '.[] | select((.draft or .prerelease) | not) | .tag_name | select(test("^v?[0-9]+(\\.[0-9]+)*$")) | ltrimstr("v")' \
+              | sort -V | tail -1)
+            if [ -z "$highest" ] || [ "$(printf '%s\n%s\n' "$highest" "$version" | sort -V | tail -1)" = "$version" ]; then
+              is_latest=true
+            else
+              is_latest=false
+            fi
+          fi
+
+          tags="$prefix$version"
+          if [ "$is_latest" = true ]; then
+            tags="$tags $main"
+          fi
+          {
+            echo "image=$image"
+            echo "version=$version"
+            echo "file=$file"
+            echo "tags=$tags"
+            echo "repo_tag=$prefix$version"
+          } >> "$GITHUB_OUTPUT"
+          echo "Building $image $version from $file as: $tags"
+
+  # lint and molecule build FROM ghcr.io/its-me/ansible:latest, so they get the
+  # newest Ansible release published at build time.
+  build:
+    name: Build ${{ needs.resolve-version.outputs.image }} (${{ matrix.platform }})
+    needs: resolve-version
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: linux/amd64,   runner: ubuntu-latest }
+          - { platform: linux/arm64,   runner: ubuntu-26.04-arm }
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Prepare
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          echo "PLATFORM_PAIR=${PLATFORM//\//-}" >> "$GITHUB_ENV"
+
+      - name: Build and push by digest
+        id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ${{ needs.resolve-version.outputs.file }}
+          platforms: ${{ matrix.platform }}
+          build-args: VERSION=${{ needs.resolve-version.outputs.version }}
+          outputs: type=image,name=ghcr.io/its-me/${{ env.REPOSITORY }},push-by-digest=true,name-canonical=true,push=true
+
+      - name: Export digest
+        run: |
+          mkdir -p /tmp/digests
+          touch "/tmp/digests/${DIGEST#sha256:}"
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+
+      # Named per image and version: several releases share one run when
+      # called from check-release.yaml. "_" never occurs in a version.
+      - name: Upload digest
+        uses: actions/upload-artifact@v7
+        with:
+          name: digest-${{ needs.resolve-version.outputs.image }}-${{ needs.resolve-version.outputs.version }}_${{ env.PLATFORM_PAIR }}
+          path: /tmp/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  assemble:
+    name: Assemble ${{ needs.resolve-version.outputs.image }} in GHCR
+    needs: [resolve-version, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Download digests
+        uses: actions/download-artifact@v8
+        with:
+          path: /tmp/digests
+          pattern: digest-${{ needs.resolve-version.outputs.image }}-${{ needs.resolve-version.outputs.version }}_*
+          merge-multiple: true
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Create manifest
+        env:
+          TAGS: ${{ needs.resolve-version.outputs.tags }}
+        run: |
+          for tag in $TAGS; do
+            docker buildx imagetools create \
+              --tag ghcr.io/its-me/$REPOSITORY:$tag \
+              $(printf "ghcr.io/its-me/$REPOSITORY@sha256:%s " $(ls /tmp/digests))
+          done
+
+  push-hub:
+    name: Deploy ${{ needs.resolve-version.outputs.image }} to Docker Hub
+    needs: [resolve-version, assemble]
+    runs-on: ubuntu-slim
+    permissions:
+      packages: read
+    steps:
+      - uses: its-me/action.image.mirror@v1
+        with:
+          source: ghcr.io/its-me/${{ env.REPOSITORY }}
+          source-username: ${{ github.actor }}
+          source-password: ${{ secrets.GITHUB_TOKEN }}
+          destination: ${{ secrets.HUB_USERNAME }}/${{ env.REPOSITORY }}
+          destination-username: ${{ secrets.HUB_USERNAME }}
+          destination-password: ${{ secrets.HUB_TOKEN }}
+          tags: ${{ needs.resolve-version.outputs.tags }}
+
+  push-quay:
+    name: Deploy ${{ needs.resolve-version.outputs.image }} to Quay.io
+    needs: [resolve-version, assemble]
+    runs-on: ubuntu-slim
+    permissions:
+      packages: read
+    steps:
+      - name: Resolve Quay namespace
+        id: namespace
+        env:
+          QUAY_NAMESPACE: ${{ secrets.QUAY_USERNAME }}
+        run: echo "value=${QUAY_NAMESPACE%%+*}" >> "$GITHUB_OUTPUT"
+
+      - uses: its-me/action.image.mirror@v1
+        with:
+          source: ghcr.io/its-me/${{ env.REPOSITORY }}
+          source-username: ${{ github.actor }}
+          source-password: ${{ secrets.GITHUB_TOKEN }}
+          destination: quay.io/${{ steps.namespace.outputs.value }}/${{ env.REPOSITORY }}
+          destination-username: ${{ secrets.QUAY_USERNAME }}
+          destination-password: ${{ secrets.QUAY_TOKEN }}
+          tags: ${{ needs.resolve-version.outputs.tags }}
+
+  tag:
+    name: Create repository tag
+    needs: [resolve-version, push-hub, push-quay]
+    # Not on tag pushes, where the tag already exists.
+    if: github.event_name != 'push'
+    runs-on: ubuntu-slim
+    permissions:
+      contents: write
+    steps:
+      # Created with GITHUB_TOKEN, so the tag push does not re-trigger this workflow.
+      - name: Create tag if missing
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.resolve-version.outputs.repo_tag }}
+        run: |
+          set -euo pipefail
+          if gh api "repos/$GH_REPO/git/ref/tags/$TAG" --silent 2>/dev/null; then
+            echo "Tag $TAG already exists"
+            exit 0
+          fi
+          sha=$(gh api "repos/$GH_REPO/git/tags" \
+            -f tag="$TAG" -f message="$TAG" -f object="$GITHUB_SHA" -f type=commit \
+            --jq .sha)
+          gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$TAG" -f sha="$sha" --silent
+          echo "Created tag $TAG at $GITHUB_SHA"
