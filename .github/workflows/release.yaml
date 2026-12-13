@@ -1,12 +1,14 @@
 name: Release
 run-name: Release ${{ inputs.tag && format('{0} {1}', inputs.image, inputs.tag) || github.ref_name }}
 
-# One workflow for all three images. Repository tags select the image by
-# prefix: "X.Y.Z" builds ansible, "lint-X.Y.Z" lint, "molecule-X.Y.Z" molecule.
+# One workflow for all four images. Repository tags select the image by
+# prefix: "X.Y.Z" builds ansible, "core-X.Y.Z" core, "lint-X.Y.Z" lint and
+# "molecule-X.Y.Z" molecule.
 on:
   push:
     tags:
       - '[0-9]*'
+      - 'core-[0-9]*'
       - 'lint-[0-9]*'
       - 'molecule-[0-9]*'
   workflow_dispatch:
@@ -14,7 +16,7 @@ on:
       image:
         description: 'Image to build'
         type: choice
-        options: [ansible, lint, molecule]
+        options: [ansible, core, lint, molecule]
         required: true
       tag:
         description: 'Release of the image''s tool to build (e.g. 1.2.3)'
@@ -50,6 +52,7 @@ jobs:
           set -euo pipefail
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then
             case "$GITHUB_REF_NAME" in
+              core-*)     image=core ;;
               lint-*)     image=lint ;;
               molecule-*) image=molecule ;;
               *)          image=ansible ;;
@@ -64,6 +67,7 @@ jobs:
           # tags of ansible-community/ansible-build-data.
           case "$image" in
             ansible)  prefix='';          main=latest;   file=Dockerfile;          source=ansible-community/ansible-build-data ;;
+            core)     prefix='core-';     main=core;     file=Dockerfile.core;     source=ansible/ansible ;;
             lint)     prefix='lint-';     main=lint;     file=Dockerfile.lint;     source=ansible/ansible-lint ;;
             molecule) prefix='molecule-'; main=molecule; file=Dockerfile.molecule; source=ansible/molecule ;;
             *) echo "::error::Unknown image: $image"; exit 1 ;;

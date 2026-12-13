@@ -17,8 +17,9 @@ jobs:
       # pre-release) of each image's tool that has no tag in this repository
       # yet. ansible follows the full Ansible package, whose versions are the
       # tags of ansible-community/ansible-build-data (it has no GitHub
-      # releases); lint and molecule follow the releases of ansible/ansible-lint
-      # and ansible/molecule. Repository tags are "X.Y.Z" for ansible and
+      # releases); core follows the ansible-core releases of ansible/ansible,
+      # and lint and molecule the releases of ansible/ansible-lint and
+      # ansible/molecule. Repository tags are "X.Y.Z" for ansible and
       # "<image>-X.Y.Z" for the others. Only versions at or above the image's
       # oldest existing tag are considered, so ancient upstream history (and
       # older maintenance branches) is not built. The Release workflow creates
@@ -67,9 +68,10 @@ jobs:
             done
           }
 
-          for image in ansible lint molecule; do
+          for image in ansible core lint molecule; do
             case "$image" in
               ansible)  list=$(missed ''          ansible-community/ansible-build-data tags) ;;
+              core)     list=$(missed 'core-'     ansible/ansible releases) ;;
               lint)     list=$(missed 'lint-'     ansible/ansible-lint releases) ;;
               molecule) list=$(missed 'molecule-' ansible/molecule releases) ;;
             esac

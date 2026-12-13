@@ -1,6 +1,6 @@
 # Ansible container images
 
-[Ansible](https://github.com/ansible-community/ansible-build-data) — the full Ansible package: ansible-core, the automation engine and command-line tools, plus the community collections — packaged as a multi-arch container image, plus variants with [ansible-lint](https://github.com/ansible/ansible-lint) and [Molecule](https://github.com/ansible/molecule) on top. Built on the official `python:alpine` image with `git` and `openssh-client` included, and rebuilt for every release of [Ansible](https://github.com/ansible-community/ansible-build-data/tags), [ansible-lint](https://github.com/ansible/ansible-lint/releases) and [Molecule](https://github.com/ansible/molecule/releases) respectively.
+[Ansible](https://github.com/ansible-community/ansible-build-data) — the full Ansible package: ansible-core, the automation engine and command-line tools, plus the community collections — packaged as a multi-arch container image, plus an ansible-core-only variant and variants with [ansible-lint](https://github.com/ansible/ansible-lint) and [Molecule](https://github.com/ansible/molecule) on top. Built on the official `python:alpine` image with `git` and `openssh-client` included, and rebuilt for every release of [Ansible](https://github.com/ansible-community/ansible-build-data/tags), [ansible-core](https://github.com/ansible/ansible/releases), [ansible-lint](https://github.com/ansible/ansible-lint/releases) and [Molecule](https://github.com/ansible/molecule/releases) respectively.
 
 ## Images
 
@@ -13,6 +13,17 @@ The full Ansible package: ansible-core with the command-line tools (`ansible`, `
 
 ```
 docker run --rm -v "$PWD:/work" -w /work ghcr.io/its-me/ansible:latest ansible-playbook -i inventory playbook.yml
+```
+
+### core
+
+**Dockerfile:** [`Dockerfile.core`](Dockerfile.core)\
+**Base:** `python:alpine`
+
+ansible-core alone: the automation engine and command-line tools (`ansible`, `ansible-playbook`, `ansible-galaxy`, ...) without the community collections. Only the `ansible.builtin` collection is included; install any others with `ansible-galaxy collection install` or a `requirements.yml`.
+
+```
+docker run --rm -v "$PWD:/work" -w /work ghcr.io/its-me/ansible:core ansible-playbook -i inventory playbook.yml
 ```
 
 ### lint
@@ -43,12 +54,14 @@ docker run --rm -v "$PWD:/work" -w /work -v /var/run/docker.sock:/var/run/docker
 |-----|-------------|
 | `latest` | Latest Ansible release |
 | `<version>` | Specific Ansible release (e.g. `15.1.0`) |
+| `core` | Latest ansible-core release |
+| `core-<version>` | Specific ansible-core release (e.g. `core-2.22.1`) |
 | `lint` | Latest ansible-lint release |
 | `lint-<version>` | Specific ansible-lint release (e.g. `lint-26.11.1`) |
 | `molecule` | Latest Molecule release |
 | `molecule-<version>` | Specific Molecule release (e.g. `molecule-26.12.0`) |
 
-Each image carries its own tool's version: the Ansible package version for the base tags, the ansible-lint version for `lint-*`, and the Molecule version for `molecule-*`. Pre-releases (alpha, beta and rc) are built too, but only get their version tag (e.g. `16.0.0rc1`, `lint-27.0.0rc1`); `latest`, `lint` and `molecule` always point to a stable release.
+Each image carries its own tool's version: the Ansible package version for the base tags, the ansible-core version for `core-*`, the ansible-lint version for `lint-*`, and the Molecule version for `molecule-*`. Pre-releases (alpha, beta and rc) are built too, but only get their version tag (e.g. `16.0.0rc1`, `core-2.23.0rc1`); `latest`, `core`, `lint` and `molecule` always point to a stable release.
 
 ## Platforms
 
@@ -64,11 +77,11 @@ Each image carries its own tool's version: the Ansible package version for the b
 
 ## How it's built
 
-- A daily check (00:00 UTC) finds every upstream release, stable or pre-release, that has no tag in this repository yet: [Ansible](https://github.com/ansible-community/ansible-build-data/tags) (tags `X.Y.Z`; the full package has no GitHub releases, so its versions come from the tags of ansible-build-data), [ansible-lint](https://github.com/ansible/ansible-lint/releases) (tags `lint-X.Y.Z`) and [Molecule](https://github.com/ansible/molecule/releases) (tags `molecule-X.Y.Z`)
+- A daily check (00:00 UTC) finds every upstream release, stable or pre-release, that has no tag in this repository yet: [Ansible](https://github.com/ansible-community/ansible-build-data/tags) (tags `X.Y.Z`; the full package has no GitHub releases, so its versions come from the tags of ansible-build-data), [ansible-core](https://github.com/ansible/ansible/releases) (tags `core-X.Y.Z`), [ansible-lint](https://github.com/ansible/ansible-lint/releases) (tags `lint-X.Y.Z`) and [Molecule](https://github.com/ansible/molecule/releases) (tags `molecule-X.Y.Z`)
 - It dispatches the `release.yaml` workflow for each of them; the same workflow also runs for a pushed tag (the prefix selects the image) or a manual dispatch. It picks the Dockerfile and tags for the image, builds every platform, pushes it by digest to GHCR, assembles a multi-arch manifest, then copies it to Docker Hub and Quay.io
 - `lint` and `molecule` build on `ansible:latest` and upgrade its Alpine and Python packages, Ansible and ansible-core included, so they are current when their own release is built even if the base image is not; a new Ansible release alone does not rebuild them
 - The repository tag is created once the release is published everywhere, so a failed release is retried by the next check
-- `latest`, `lint` and `molecule` only move when the built version is the newest stable upstream release of that image's tool; pre-releases never move them
+- `latest`, `core`, `lint` and `molecule` only move when the built version is the newest stable upstream release of that image's tool; pre-releases never move them
 
 ## License
 
