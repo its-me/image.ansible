@@ -4,7 +4,7 @@ ARG VERSION
 LABEL org.opencontainers.image.version=$VERSION
 LABEL org.opencontainers.image.source=https://github.com/its-me/image.ansible
 LABEL org.opencontainers.image.title="ansible-lint"
-LABEL org.opencontainers.image.description="ansible-lint, the linter for Ansible playbooks, roles and collections, on the latest ansible-core"
+LABEL org.opencontainers.image.description="ansible-lint, the linter for Ansible playbooks, roles and collections, on the latest Ansible"
 LABEL org.opencontainers.image.licenses="MIT"
 LABEL org.opencontainers.image.authors="Sergey Kanafyev <sergeykanafyev@gmail.com>"
 LABEL org.opencontainers.image.base.name="ghcr.io/its-me/ansible:latest"
@@ -13,7 +13,7 @@ LABEL org.opencontainers.image.base.name="ghcr.io/its-me/ansible:latest"
 # is current even when the base was published a while ago.
 RUN apk upgrade --no-cache
 
-# Upgrades every Python package inherited from ansible:latest, ansible-core
+# Upgrades every Python package inherited from ansible:latest, Ansible
 # included, so the image is current even when the base image is not.
 RUN set -eu; \
     outdated=$(pip list --outdated --format=json | python3 -c 'import json, sys; print(" ".join(p["name"] for p in json.load(sys.stdin)))'); \

@@ -15,9 +15,10 @@ jobs:
     steps:
       # Dispatches the Release workflow for every upstream release (stable or
       # pre-release) of each image's tool that has no tag in this repository
-      # yet. ansible follows the ansible-core releases of ansible/ansible; lint
-      # and molecule follow the releases of ansible/ansible-lint and
-      # ansible/molecule. Repository tags are "X.Y.Z" for ansible and
+      # yet. ansible follows the full Ansible package, whose versions are the
+      # tags of ansible-community/ansible-build-data (it has no GitHub
+      # releases); lint and molecule follow the releases of ansible/ansible-lint
+      # and ansible/molecule. Repository tags are "X.Y.Z" for ansible and
       # "<image>-X.Y.Z" for the others. Only versions at or above the image's
       # oldest existing tag are considered, so ancient upstream history (and
       # older maintenance branches) is not built. The Release workflow creates
@@ -32,10 +33,14 @@ jobs:
           tags=$(gh api "repos/$GH_REPO/tags" --paginate --jq '.[].name')
 
           missed() {
-            local prefix=$1 source=$2 existing upstream stable floor tag final
+            local prefix=$1 source=$2 kind=$3 existing upstream stable floor tag final
             existing=$(sed -nE "s/^${prefix}([0-9][0-9.]*([.-]?(a|b|rc)[0-9]*)?)$/\1/p" <<<"$tags")
-            upstream=$(gh api "repos/$source/releases" --paginate \
-              --jq '.[] | select(.draft | not) | .tag_name | ltrimstr("v")')
+            if [ "$kind" = tags ]; then
+              upstream=$(gh api "repos/$source/tags" --paginate --jq '.[].name | ltrimstr("v")')
+            else
+              upstream=$(gh api "repos/$source/releases" --paginate \
+                --jq '.[] | select(.draft | not) | .tag_name | ltrimstr("v")')
+            fi
             # Stable releases and pre-releases (a/b/rc); the floor and the very
             # first build only ever consider stable versions.
             upstream=$(grep -E '^[0-9]+(\.[0-9]+)*([.-]?(a|b|rc)[0-9]*)?$' <<<"$upstream" | sort -V || true)
@@ -64,9 +69,9 @@ jobs:
 
           for image in ansible lint molecule; do
             case "$image" in
-              ansible)  list=$(missed ''          ansible/ansible) ;;
-              lint)     list=$(missed 'lint-'     ansible/ansible-lint) ;;
-              molecule) list=$(missed 'molecule-' ansible/molecule) ;;
+              ansible)  list=$(missed ''          ansible-community/ansible-build-data tags) ;;
+              lint)     list=$(missed 'lint-'     ansible/ansible-lint releases) ;;
+              molecule) list=$(missed 'molecule-' ansible/molecule releases) ;;
             esac
             for tag in $list; do
               echo "Dispatching $image $tag"

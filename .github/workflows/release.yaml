@@ -59,9 +59,11 @@ jobs:
           fi
 
           # Per image: repository/image tag prefix, main tag, Dockerfile and the
-          # GitHub repository whose releases it follows (ansible-core for ansible).
+          # GitHub repository whose versions it follows. The full Ansible
+          # package is published without GitHub releases; its versions are the
+          # tags of ansible-community/ansible-build-data.
           case "$image" in
-            ansible)  prefix='';          main=latest;   file=Dockerfile;          source=ansible/ansible ;;
+            ansible)  prefix='';          main=latest;   file=Dockerfile;          source=ansible-community/ansible-build-data ;;
             lint)     prefix='lint-';     main=lint;     file=Dockerfile.lint;     source=ansible/ansible-lint ;;
             molecule) prefix='molecule-'; main=molecule; file=Dockerfile.molecule; source=ansible/molecule ;;
             *) echo "::error::Unknown image: $image"; exit 1 ;;
@@ -89,9 +91,13 @@ jobs:
           if ! [[ "$version" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
             is_latest=false
           else
-            highest=$(gh api "repos/$source/releases" --paginate \
-              --jq '.[] | select((.draft or .prerelease) | not) | .tag_name | select(test("^v?[0-9]+(\\.[0-9]+)*$")) | ltrimstr("v")' \
-              | sort -V | tail -1)
+            if [ "$image" = ansible ]; then
+              upstream=$(gh api "repos/$source/tags" --paginate --jq '.[].name')
+            else
+              upstream=$(gh api "repos/$source/releases" --paginate \
+                --jq '.[] | select((.draft or .prerelease) | not) | .tag_name')
+            fi
+            highest=$(sed 's/^v//' <<<"$upstream" | grep -E '^[0-9]+(\.[0-9]+)*$' | sort -V | tail -1 || true)
             if [ -z "$highest" ] || [ "$(printf '%s\n%s\n' "$highest" "$version" | sort -V | tail -1)" = "$version" ]; then
               is_latest=true
             else
@@ -113,7 +119,7 @@ jobs:
           echo "Building $image $version from $file as: $tags"
 
   # lint and molecule build FROM ghcr.io/its-me/ansible:latest and upgrade its
-  # Python packages, ansible-core included, so they are current either way.
+  # Python packages, Ansible included, so they are current either way.
   build:
     name: Build ${{ needs.resolve-version.outputs.image }} (${{ matrix.platform }})
     needs: resolve-version
