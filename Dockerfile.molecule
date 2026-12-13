@@ -1,20 +1,20 @@
-FROM ghcr.io/its-me/ansible:latest
+FROM ghcr.io/its-me/ansible:core
 
 ARG VERSION
 LABEL org.opencontainers.image.version=$VERSION
 LABEL org.opencontainers.image.source=https://github.com/its-me/image.ansible
 LABEL org.opencontainers.image.title="ansible-molecule"
-LABEL org.opencontainers.image.description="Molecule, the testing framework for Ansible roles, playbooks and collections, on the latest Ansible"
+LABEL org.opencontainers.image.description="Molecule, the testing framework for Ansible roles, playbooks and collections, on the latest ansible-core"
 LABEL org.opencontainers.image.licenses="MIT"
 LABEL org.opencontainers.image.authors="Sergey Kanafyev <sergeykanafyev@gmail.com>"
-LABEL org.opencontainers.image.base.name="ghcr.io/its-me/ansible:latest"
+LABEL org.opencontainers.image.base.name="ghcr.io/its-me/ansible:core"
 
-# Upgrades the Alpine packages inherited from ansible:latest, so the image
+# Upgrades the Alpine packages inherited from ansible:core, so the image
 # is current even when the base was published a while ago.
 RUN apk upgrade --no-cache \
  && apk add --no-cache docker-cli
 
-# Upgrades every Python package inherited from ansible:latest, Ansible
+# Upgrades every Python package inherited from ansible:core, ansible-core
 # included, so the image is current even when the base image is not.
 RUN set -eu; \
     outdated=$(pip list --outdated --format=json | python3 -c 'import json, sys; print(" ".join(p["name"] for p in json.load(sys.stdin)))'); \
