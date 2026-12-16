@@ -122,9 +122,8 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "Building $image $version from $file as: $tags"
 
-  # lint builds FROM ghcr.io/its-me/ansible:latest and molecule FROM
-  # ghcr.io/its-me/ansible:core; both upgrade the inherited Python packages, so
-  # they are current either way.
+  # lint and molecule build FROM ghcr.io/its-me/ansible:latest; both upgrade
+  # the inherited Python packages, so they are current either way.
   build:
     name: Build ${{ needs.resolve-version.outputs.image }} (${{ matrix.platform }})
     needs: resolve-version

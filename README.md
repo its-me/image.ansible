@@ -40,9 +40,9 @@ docker run --rm -v "$PWD:/work" -w /work ghcr.io/its-me/ansible:lint playbook.ym
 ### molecule
 
 **Dockerfile:** [`Dockerfile.molecule`](Dockerfile.molecule)\
-**Base:** the `ansible:core` image
+**Base:** the `ansible:latest` image
 
-Adds [Molecule](https://github.com/ansible/molecule) with the Docker driver from [molecule-plugins](https://github.com/ansible-community/molecule-plugins) and the Docker CLI, with `molecule` as the entrypoint. The Docker driver uses the `community.docker` and `ansible.posix` collections, which are not included; list them in your project's `requirements.yml`. Rebuilt for every Molecule release on top of the newest ansible-core image at that time.
+Adds [Molecule](https://github.com/ansible/molecule) with the Docker driver from [molecule-plugins](https://github.com/ansible-community/molecule-plugins) and the Docker CLI, with `molecule` as the entrypoint. The `community.docker` and `ansible.posix` collections the Docker driver uses come with the full Ansible package. Rebuilt for every Molecule release on top of the newest Ansible image at that time.
 
 ```
 docker run --rm -v "$PWD:/work" -w /work -v /var/run/docker.sock:/var/run/docker.sock ghcr.io/its-me/ansible:molecule test
@@ -79,7 +79,7 @@ Each image carries its own tool's version: the Ansible package version for the b
 
 - A daily check (05:30 UTC) finds every upstream release, stable or pre-release, that has no tag in this repository yet: [Ansible](https://github.com/ansible-community/ansible-build-data/tags) (tags `X.Y.Z`; the full package has no GitHub releases, so its versions come from the tags of ansible-build-data), [ansible-core](https://github.com/ansible/ansible/releases) (tags `core-X.Y.Z`), [ansible-lint](https://github.com/ansible/ansible-lint/releases) (tags `lint-X.Y.Z`) and [Molecule](https://github.com/ansible/molecule/releases) (tags `molecule-X.Y.Z`)
 - It dispatches the `release.yaml` workflow for each of them; the same workflow also runs for a pushed tag (the prefix selects the image) or a manual dispatch. It picks the Dockerfile and tags for the image, builds every platform, pushes it by digest to GHCR, assembles a multi-arch manifest, then copies it to Docker Hub and Quay.io
-- `lint` builds on `ansible:latest` and `molecule` on `ansible:core`; both upgrade the inherited Alpine and Python packages, Ansible and ansible-core included, so they are current when their own release is built even if the base image is not; a new Ansible or ansible-core release alone does not rebuild them
+- `lint` and `molecule` build on `ansible:latest`; both upgrade the inherited Alpine and Python packages, Ansible and ansible-core included, so they are current when their own release is built even if the base image is not; a new Ansible or ansible-core release alone does not rebuild them
 - The repository tag is created once the release is published everywhere, so a failed release is retried by the next check
 - `latest`, `core`, `lint` and `molecule` only move when the built version is the newest stable upstream release of that image's tool; pre-releases never move them
 

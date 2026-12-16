@@ -44,9 +44,9 @@ docker run --rm -v "$PWD:/work" -w /work 1tsme/ansible:lint playbook.yml
 ### molecule
 
 **Dockerfile:** [`Dockerfile.molecule`](https://github.com/its-me/image.ansible/blob/main/Dockerfile.molecule)\
-**Base:** the `ansible:core` image
+**Base:** the `ansible:latest` image
 
-Adds [Molecule](https://github.com/ansible/molecule) with the Docker driver from [molecule-plugins](https://github.com/ansible-community/molecule-plugins) and the Docker CLI, with `molecule` as the entrypoint. The Docker driver uses the `community.docker` and `ansible.posix` collections, which are not included; list them in your project's `requirements.yml`. Rebuilt for every Molecule release on top of the newest ansible-core image at that time.
+Adds [Molecule](https://github.com/ansible/molecule) with the Docker driver from [molecule-plugins](https://github.com/ansible-community/molecule-plugins) and the Docker CLI, with `molecule` as the entrypoint. The `community.docker` and `ansible.posix` collections the Docker driver uses come with the full Ansible package. Rebuilt for every Molecule release on top of the newest Ansible image at that time.
 
 ```
 docker run --rm -v "$PWD:/work" -w /work -v /var/run/docker.sock:/var/run/docker.sock 1tsme/ansible:molecule test
