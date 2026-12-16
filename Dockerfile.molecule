@@ -1,18 +1,27 @@
+# syntax=docker/dockerfile:1
 FROM ghcr.io/its-me/ansible:latest
 
 ARG VERSION
 LABEL org.opencontainers.image.version=$VERSION
 LABEL org.opencontainers.image.source=https://github.com/its-me/image.ansible
 LABEL org.opencontainers.image.title="ansible-molecule"
-LABEL org.opencontainers.image.description="Molecule, the testing framework for Ansible roles, playbooks and collections, on the latest full Ansible"
+LABEL org.opencontainers.image.description="Molecule, the testing framework for Ansible roles, playbooks and collections, on the latest full Ansible, with the Docker, Podman and containers drivers"
 LABEL org.opencontainers.image.licenses="MIT"
 LABEL org.opencontainers.image.authors="Sergey Kanafyev <sergeykanafyev@gmail.com>"
 LABEL org.opencontainers.image.base.name="ghcr.io/its-me/ansible:latest"
 
 # Upgrades the Alpine packages inherited from ansible:latest, so the image
-# is current even when the base was published a while ago.
+# is current even when the base was published a while ago. The Docker and
+# Podman clients talk to the host's engine through its mounted socket; the
+# Podman remote client is installed as "podman", the name the Podman driver
+# and the containers.podman modules call.
 RUN apk upgrade --no-cache \
- && apk add --no-cache docker-cli
+ && apk add --no-cache docker-cli podman-remote \
+ && ln -s /usr/bin/podman-remote /usr/local/bin/podman
+
+# Where the Podman client finds the host's Podman socket when it is mounted
+# at the same path as Podman's rootful default.
+ENV CONTAINER_HOST=unix:///run/podman/podman.sock
 
 # Upgrades every Python package inherited from ansible:latest, Ansible and
 # ansible-core included, so the image is current even when the base image is not.
@@ -22,8 +31,31 @@ RUN set -eu; \
         pip install --no-cache-dir --upgrade $outdated; \
     fi
 
-RUN pip install --no-cache-dir "molecule==${VERSION}" "molecule-plugins[docker]"
+RUN pip install --no-cache-dir "molecule==${VERSION}" "molecule-plugins[docker,podman]"
 
-RUN molecule --version
+RUN molecule --version \
+ && molecule drivers | grep -qw docker \
+ && molecule drivers | grep -qw podman \
+ && molecule drivers | grep -qw containers \
+ && docker --version \
+ && podman --version
 
-ENTRYPOINT ["molecule"]
+# The containers driver uses the first engine in MOLECULE_CONTAINERS_BACKEND
+# whose client is installed, and both are installed here, so it would always
+# pick Podman. This wrapper picks the engine whose socket is mounted instead,
+# unless MOLECULE_CONTAINERS_BACKEND is set explicitly.
+COPY --chmod=0755 <<'EOF' /usr/local/bin/molecule-entrypoint
+#!/bin/sh
+if [ -z "${MOLECULE_CONTAINERS_BACKEND:-}" ]; then
+    podman_socket=${CONTAINER_HOST#unix://}
+    docker_host=${DOCKER_HOST:-unix:///var/run/docker.sock}
+    if [ -S "$podman_socket" ]; then
+        export MOLECULE_CONTAINERS_BACKEND=podman,docker
+    elif [ -S "${docker_host#unix://}" ] || [ "${docker_host#unix://}" = "$docker_host" ]; then
+        export MOLECULE_CONTAINERS_BACKEND=docker,podman
+    fi
+fi
+exec molecule "$@"
+EOF
+
+ENTRYPOINT ["molecule-entrypoint"]

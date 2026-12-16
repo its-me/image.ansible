@@ -44,10 +44,18 @@ docker run --rm -v "$PWD:/work" -w /work quay.io/itsme/ansible:lint playbook.yml
 **Dockerfile:** [`Dockerfile.molecule`](https://github.com/its-me/image.ansible/blob/main/Dockerfile.molecule)\
 **Base:** the `ansible:latest` image
 
-Adds [Molecule](https://github.com/ansible/molecule) with the Docker driver from [molecule-plugins](https://github.com/ansible-community/molecule-plugins) and the Docker CLI, with `molecule` as the entrypoint. The `community.docker` and `ansible.posix` collections the Docker driver uses come with the full Ansible package. Rebuilt for every Molecule release on top of the newest Ansible image at that time.
+Adds [Molecule](https://github.com/ansible/molecule) with the Docker and Podman drivers from [molecule-plugins](https://github.com/ansible-community/molecule-plugins), the Docker CLI and the Podman remote client, with `molecule` as the entrypoint. Both clients drive the host's engine through its mounted socket. The `community.docker`, `containers.podman` and `ansible.posix` collections the drivers use come with the full Ansible package. Rebuilt for every Molecule release on top of the newest Ansible image at that time.
+
+With Docker (`driver: name: docker` in `molecule.yml`):
 
 ```
 docker run --rm -v "$PWD:/work" -w /work -v /var/run/docker.sock:/var/run/docker.sock quay.io/itsme/ansible:molecule test
+```
+
+With Podman (`driver: name: podman`), mounting the host's Podman socket at `/run/podman/podman.sock`, where the image's `CONTAINER_HOST` points; for rootless Podman, start the socket with `systemctl --user start podman.socket` first:
+
+```
+podman run --rm -v "$PWD:/work" -w /work -v "$XDG_RUNTIME_DIR/podman/podman.sock:/run/podman/podman.sock" --security-opt label=disable quay.io/itsme/ansible:molecule test
 ```
 
 ## Tags
