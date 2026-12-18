@@ -44,7 +44,7 @@ RUN molecule --version \
 # whose client is installed, and both are installed here, so it would always
 # pick Podman. This wrapper picks the engine whose socket is mounted instead,
 # unless MOLECULE_CONTAINERS_BACKEND is set explicitly.
-COPY --chmod=0755 <<'EOF' /usr/local/bin/molecule-entrypoint
+COPY --chmod=0755 <<'EOF' /entrypoint.sh
 #!/bin/sh
 if [ -z "${MOLECULE_CONTAINERS_BACKEND:-}" ]; then
     podman_socket=${CONTAINER_HOST#unix://}
@@ -58,4 +58,4 @@ fi
 exec molecule "$@"
 EOF
 
-ENTRYPOINT ["molecule-entrypoint"]
+ENTRYPOINT ["/entrypoint.sh"]
